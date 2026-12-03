@@ -22,6 +22,7 @@
 #include "i2c.h"
 #include "i2s.h"
 #include "spi.h"
+#include "tim.h"
 #include "usb_device.h"
 #include "gpio.h"
 
@@ -65,6 +66,9 @@ const uint8_t ISR_FLAG_RX    = 0x01;  // Received data
 const uint8_t ISR_FLAG_TIM10 = 0x02;  // Timer 10 Period elapsed
 const uint8_t ISR_FLAG_TIM11 = 0x04;  // Timer 10 Period elapsed
 
+const uint8_t ISR_FLAG_TIM6  = 0x08;  // Timer 6 period elapsed (accelerometer, 10 ms)
+const uint8_t ISR_FLAG_BTN   = 0x10;  // User button edge (EXTI0)
+
 // This is the only variable that we will modify both in the ISR and in the main loop
 // It has to be declared volatile to prevent the compiler from optimizing it out.
 volatile uint8_t isr_flags = 0;
@@ -98,10 +102,26 @@ void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
 
 // Interrupt handlers
+void print(char *s);
 void handle_new_line();
+void handle_timer10();
+void handle_timer6();
+void handle_button();
 
 // Commands
 void go_to_stop();
+void go_to_standby();
+void go_to_changefreq();
+void go_to_changedut();
+void go_to_pwmman();
+void go_to_ledpwm();
+void go_to_ledman();
+void go_to_ledon();
+void go_to_ledoff();
+void go_to_accon();
+void go_to_accoff();
+void go_to_mute();
+void go_to_unmute();
 
 // Helper functions
 void init_codec_and_play();
@@ -147,6 +167,9 @@ int main(void)
   MX_I2S3_Init();
   MX_SPI1_Init();
   MX_USB_DEVICE_Init();
+  MX_TIM2_Init();
+  MX_TIM6_Init();
+  MX_TIM10_Init();
   /* USER CODE BEGIN 2 */
 
 
@@ -169,6 +192,20 @@ int main(void)
       isr_flags &= ~ISR_FLAG_RX;
       handle_new_line();
     }
+    
+    if (isr_flags & ISR_FLAG_TIM10){
+      isr_flags &= ~ISR_FLAG_TIM10; 
+      handle_timer10();
+    }
+    if (isr_flags & ISR_FLAG_TIM6){
+      isr_flags &= ~ISR_FLAG_TIM6;
+      handle_timer6();
+    }
+    if (isr_flags & ISR_FLAG_BTN){
+      isr_flags &= ~ISR_FLAG_BTN;
+      handle_button();
+    }
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -223,6 +260,19 @@ void SystemClock_Config(void)
 
 /* USER CODE BEGIN 4 */
 
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim){
+    if (htim->Instance == TIM10){
+        isr_flags |= ISR_FLAG_TIM10;
+    }
+    else if (htim->Instance == TIM6){
+        isr_flags |= ISR_FLAG_TIM6;
+    }
+}
+
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
+  if (GPIO_Pin == USER_BUTTON_Pin) isr_flags |= ISR_FLAG_BTN;
+}
+
 // All of this is used to manage commands from serial interface
 static uint8_t line_buffer[LINE_BUFFER_SIZE];
 static uint32_t line_len = 0;
@@ -269,82 +319,97 @@ void CDC_ReceiveCallBack(uint8_t *buf, uint32_t len)
   }
 }
 
+void print(char* s){
+    char* prov = calloc((strlen(s)+3),sizeof(char));
+    if(!prov){
+        CDC_Transmit_FS((uint8_t*)"error\r\n",7);
+        return;
+    }
+
+    strcat(prov,s);
+    strcat(prov,"\r\n");
+
+    CDC_Transmit_FS((uint8_t*)prov,strlen(prov));
+
+    free(prov);
+}
+
 /**
 * @brief  Handle possible new command
 * @retval None
 */
 void handle_new_line()
 {
-  if(memcmp(line_ready_buffer,COMMAND_STOP,sizeof(COMMAND_STOP))==0)
+  if(memcmp(line_ready_buffer,COMMAND_STOP,sizeof(COMMAND_STOP)*sizeof(char))==0)
   {
     go_to_stop();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_STANDBY,sizeof(COMMAND_STANDBY))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_STANDBY,sizeof(COMMAND_STANDBY)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_STANDBY,sizeof(COMMAND_STANDBY));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_standby();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_CHANGE_FREQ,sizeof(COMMAND_CHANGE_FREQ))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_CHANGE_FREQ,sizeof(COMMAND_CHANGE_FREQ)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_CHANGE_FREQ,sizeof(COMMAND_CHANGE_FREQ));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_changefreq();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_CHANGE_DUT,sizeof(COMMAND_CHANGE_DUT))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_CHANGE_DUT,sizeof(COMMAND_CHANGE_DUT)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_CHANGE_DUT,sizeof(COMMAND_CHANGE_DUT));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_changedut();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_PWM_MAN,sizeof(COMMAND_PWM_MAN))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_PWM_MAN,sizeof(COMMAND_PWM_MAN)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_PWM_MAN,sizeof(COMMAND_PWM_MAN));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_pwmman();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_LED_PWM,sizeof(COMMAND_LED_PWM))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_LED_PWM,sizeof(COMMAND_LED_PWM)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_LED_PWM,sizeof(COMMAND_LED_PWM));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_ledpwm();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_LED_MAN,sizeof(COMMAND_LED_MAN))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_LED_MAN,sizeof(COMMAND_LED_MAN)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_LED_MAN,sizeof(COMMAND_LED_MAN));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_ledman();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_LED_ON,sizeof(COMMAND_LED_ON))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_LED_ON,sizeof(COMMAND_LED_ON)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_LED_ON,sizeof(COMMAND_LED_ON));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_ledon();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_LED_OFF,sizeof(COMMAND_LED_OFF))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_LED_OFF,sizeof(COMMAND_LED_OFF)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_LED_OFF,sizeof(COMMAND_LED_OFF));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_ledoff();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_ACC_ON,sizeof(COMMAND_ACC_ON))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_ACC_ON,sizeof(COMMAND_ACC_ON)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_ACC_ON,sizeof(COMMAND_ACC_ON));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_accon();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_ACC_OF,sizeof(COMMAND_ACC_OF))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_ACC_OF,sizeof(COMMAND_ACC_OF)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_ACC_OF,sizeof(COMMAND_ACC_OF));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_accoff();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_MUTE,sizeof(COMMAND_MUTE))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_MUTE,sizeof(COMMAND_MUTE)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_MUTE,sizeof(COMMAND_MUTE));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_mute();
   }
-  else if(memcmp(line_ready_buffer,COMMAND_UNMUTE,sizeof(COMMAND_UNMUTE))==0)
+  else if(memcmp(line_ready_buffer,COMMAND_UNMUTE,sizeof(COMMAND_UNMUTE)*sizeof(char))==0)
   {
-    CDC_Transmit_FS(COMMAND_UNMUTE,sizeof(COMMAND_UNMUTE));
-    CDC_Transmit_FS((uint8_t*)"\r\n",2);
+    go_to_unmute();
   }
   else
   {
     // If we receive an unknown command, we send an error message back to the PC
-    CDC_Transmit_FS((uint8_t*)"Unknown command\r\n", 17);
+    print("Unknown command");
   }
 }
+
+void handle_timer10(){ 
+    /* toggle LED_BLINK and change ARR */ 
+}
+
+void handle_timer6(){  
+    /* read accelerometer */ 
+}
+
+void handle_button(){  
+    print("button event"); 
+} 
 
 void init_codec_and_play()
 {
@@ -389,6 +454,55 @@ void go_to_stop()
 
   init_codec_and_play();
 }
+
+void go_to_standby(){
+    print("command: [standby]");
+}
+
+void go_to_changefreq(){
+    print("command: [changefreq]");
+}
+
+void go_to_changedut(){
+    print("command: [changedut]");
+}
+
+void go_to_pwmman(){
+    print("command: [pwmman]");
+}
+
+void go_to_ledpwm(){
+    print("command: [ledpwm]");
+}
+
+void go_to_ledman(){
+    print("command: [ledman]");
+}
+
+void go_to_ledon(){
+    print("command: [ledon]");
+}
+
+void go_to_ledoff(){
+    print("command: [ledoff]");
+}
+
+void go_to_accon(){
+    print("command: [accon]");
+}
+
+void go_to_accoff(){
+    print("command: [accoff]");
+}
+
+void go_to_mute(){
+    print("command: [mute]");
+}
+
+void go_to_unmute(){
+    print("command: [unmute]");
+}
+
 
 /* USER CODE END 4 */
 

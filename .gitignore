@@ -1,3 +1,4 @@
 .pio
 .vscode/
 stm32pio.ini
+venv
