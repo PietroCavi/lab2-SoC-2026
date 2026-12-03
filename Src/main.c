@@ -437,6 +437,7 @@ void handle_new_line()
   if(memcmp(line_ready_buffer,COMMAND_STOP,sizeof(COMMAND_STOP)*sizeof(char))==0)
   {
     go_to_stop();
+    print("Woke up from stop mode");
   }
   else if(memcmp(line_ready_buffer,COMMAND_STANDBY,sizeof(COMMAND_STANDBY)*sizeof(char))==0)
   {
@@ -629,8 +630,7 @@ void go_to_stop()
   // the button shuold not act like in ledman
   isr_flags &= ~ISR_FLAG_BTN;
     
-  HAL_Delay(50);
-  print("Woke up from stop mode");
+
 }
 
 void go_to_standby(){
